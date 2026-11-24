@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, ArrowDownUp, ExternalLink, Search, X } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowDownUp,
+  ExternalLink,
+  Loader2,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,14 +29,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { PageHeader } from "@/components/tea/app-shell";
 import { Countdown, DaysLeft } from "@/components/tea/deadline";
 import { SendBidRequestDialog } from "@/components/tea/send-bid-request-dialog";
+import { AiScoreCell, type ScoreState } from "@/components/tea/ai-score-cell";
+import { MAX_SCORE_TENDERS, streamTenderScores } from "@/services/ai-score";
+import { toast } from "sonner";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useRole } from "@/components/tea/role-context";
 import { useUngmTenders } from "@/hooks/use-tea";
 import { deadlineFormats, parseNoticeDeadline } from "@/lib/deadline";
 import type { UngmSearchFilters } from "@/services";
 import { cn } from "@/lib/utils";
+import { getSearchSettings, type SearchSettings } from "@/services/search-settings";
 
 export const Route = createFileRoute("/tenders/")({
   head: () => ({
@@ -73,7 +89,12 @@ function TendersPage() {
   const [within, setWithin] = useState<string>(ALL);
   const [limit, setLimit] = useState("25");
   const [sort, setSort] = useState<SortKey>("deadline");
+  const [useSettings, setUseSettings] = useState(true);
   const { username } = useRole();
+  const { data: searchSettings } = useQuery({
+    queryKey: ["search-settings"],
+    queryFn: getSearchSettings,
+  });
 
   const dq = useDebounced(q);
   const dAgency = useDebounced(agency);
@@ -86,6 +107,7 @@ function TendersPage() {
       country: dCountry ? [dCountry] : [],
       sort,
       limit: Number(limit),
+      applySettings: useSettings,
     };
     if (within !== ALL) {
       const today = new Date();
@@ -93,10 +115,59 @@ function TendersPage() {
       f.deadlineTo = isoDay(new Date(today.getTime() + Number(within) * 86_400_000));
     }
     return f;
-  }, [dq, dAgency, dCountry, within, limit, sort]);
+  }, [dq, dAgency, dCountry, within, limit, sort, useSettings]);
 
   const { data, error, isFetching } = useUngmTenders(filters);
   const rows = data?.tenders ?? [];
+
+  // Selected tenders (for AI Score). Kept by notice ID so it survives re-sorting.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const selected = rows.filter((t) => selectedIds.has(t.notice_id));
+  const allSelected = rows.length > 0 && selected.length === rows.length;
+  const toggleOne = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = () =>
+    setSelectedIds(allSelected ? new Set() : new Set(rows.map((t) => t.notice_id)));
+
+  // AI Score, streamed into the "AI Score" column (kept by notice ID across refetches)
+  const [scores, setScores] = useState<Record<string, ScoreState>>({});
+  const [scoring, setScoring] = useState(false);
+  const runAiScore = async () => {
+    const ids = selected.map((t) => t.notice_id);
+    if (ids.length > MAX_SCORE_TENDERS) {
+      toast.error(`Select at most ${MAX_SCORE_TENDERS} tenders to score at once`);
+      return;
+    }
+    setScoring(true);
+    setScores((prev) => ({
+      ...prev,
+      ...Object.fromEntries(ids.map((id) => [id, { status: "loading" } as const])),
+    }));
+    let scored = 0;
+    try {
+      await streamTenderScores(ids, (e) => {
+        if (e.type !== "score") return;
+        scored += e.score === null ? 0 : 1;
+        const { type: _type, ...score } = e;
+        setScores((prev) => ({ ...prev, [e.notice_id]: { status: "done", ...score } }));
+      });
+      toast.success(`AI scored ${scored} of ${ids.length} tenders`);
+      setSelectedIds(new Set());
+    } catch (err) {
+      toast.error("AI Score failed", { description: (err as Error).message });
+      // Drop the spinners of tenders that never got a score
+      setScores((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([, s]) => s.status !== "loading")),
+      );
+    } finally {
+      setScoring(false);
+    }
+  };
 
   const anyFilter = q || agency || country || within !== ALL;
   const clear = () => {
@@ -188,11 +259,41 @@ function TendersPage() {
         </Button>
       </div>
 
-      <p className="mb-2 text-xs text-muted-foreground">
-        {isFetching ? "Loading from UNGM…" : `${rows.length} tenders`} · deadlines shown as notice
-        text and PNG time (UTC+10)
-        {(agency || country) && " · agency/country searches can take longer"}
-      </p>
+      <SettingsBar
+        settings={searchSettings}
+        enabled={useSettings}
+        onToggle={setUseSettings}
+        overridden={{ keywords: Boolean(q.trim()), agencies: Boolean(agency.trim()), countries: Boolean(country.trim()) }}
+      />
+
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          {isFetching ? "Loading from UNGM…" : `${rows.length} tenders`} · deadlines shown as notice
+          text and PNG time (UTC+10)
+          {(agency || country) && " · agency/country searches can take longer"}
+        </p>
+        <div className="flex items-center gap-2">
+          {selected.length > 0 ? (
+            <>
+              <span className="text-xs font-medium">{selected.length} selected</span>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())}>
+                Clear
+              </Button>
+            </>
+          ) : (
+            <span className="text-xs text-muted-foreground">Select tenders to score them</span>
+          )}
+          <Button
+            size="sm"
+            className="gap-1.5"
+            disabled={selected.length === 0 || scoring}
+            onClick={() => void runAiScore()}
+          >
+            {scoring ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {scoring ? "Scoring…" : `AI Score${selected.length > 0 ? ` (${selected.length})` : ""}`}
+          </Button>
+        </div>
+      </div>
 
       {error ? (
         <div className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm">
@@ -215,7 +316,20 @@ function TendersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allSelected ? true : selected.length > 0 ? "indeterminate" : false}
+                      onCheckedChange={toggleAll}
+                      aria-label="Select all tenders"
+                    />
+                  </TableHead>
                   <TableHead>Title</TableHead>
+                  <TableHead className="whitespace-nowrap text-center">
+                    <span className="inline-flex items-center gap-1">
+                      <Sparkles className="size-3.5 text-primary" />
+                      AI Score
+                    </span>
+                  </TableHead>
                   <TableHead>Agency</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Reference</TableHead>
@@ -231,7 +345,18 @@ function TendersPage() {
                   const ok = isNotice(t.deadline);
                   const f = ok ? deadlineFormats(t.deadline) : null;
                   return (
-                    <TableRow key={t.notice_id} className="cursor-pointer">
+                    <TableRow
+                      key={t.notice_id}
+                      className="cursor-pointer"
+                      data-state={selectedIds.has(t.notice_id) ? "selected" : undefined}
+                    >
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={selectedIds.has(t.notice_id)}
+                          onCheckedChange={() => toggleOne(t.notice_id)}
+                          aria-label={`Select ${t.title}`}
+                        />
+                      </TableCell>
                       <TableCell
                         className="max-w-[300px]"
                         onClick={() => window.open(t.url, "_blank", "noopener,noreferrer")}
@@ -246,6 +371,9 @@ function TendersPage() {
                           <span className="line-clamp-2">{t.title}</span>
                           <ExternalLink className="mt-0.5 size-3.5 shrink-0 opacity-40 group-hover:opacity-100" />
                         </a>
+                      </TableCell>
+                      <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
+                        <AiScoreCell state={scores[t.notice_id]} />
                       </TableCell>
                       <TableCell
                         className="font-semibold"
@@ -318,7 +446,19 @@ function TendersPage() {
               const ok = isNotice(t.deadline);
               return (
                 <li key={t.notice_id}>
-                  <div className="rounded-lg border bg-card p-3">
+                  <div
+                    className={cn(
+                      "flex gap-3 rounded-lg border bg-card p-3",
+                      selectedIds.has(t.notice_id) && "border-primary/50 bg-primary/5",
+                    )}
+                  >
+                    <Checkbox
+                      className="mt-1"
+                      checked={selectedIds.has(t.notice_id)}
+                      onCheckedChange={() => toggleOne(t.notice_id)}
+                      aria-label={`Select ${t.title}`}
+                    />
+                    <div className="min-w-0 flex-1">
                     <a
                       href={t.url}
                       target="_blank"
@@ -331,6 +471,7 @@ function TendersPage() {
                         <span className="font-mono">{t.reference}</span>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        {scores[t.notice_id] && <AiScoreCell state={scores[t.notice_id]} />}
                         {ok && <Countdown notice={t.deadline} />}
                         <span className="text-muted-foreground">{t.type}</span>
                       </div>
@@ -354,6 +495,7 @@ function TendersPage() {
                         />
                       </div>
                     )}
+                    </div>
                   </div>
                 </li>
               );
@@ -393,5 +535,57 @@ function FilterSelect({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/** Shows which saved search settings are filtering the list, with a switch to see everything. */
+function SettingsBar({
+  settings,
+  enabled,
+  onToggle,
+  overridden,
+}: {
+  settings: SearchSettings | undefined;
+  enabled: boolean;
+  onToggle: (v: boolean) => void;
+  overridden: Record<keyof SearchSettings, boolean>;
+}) {
+  if (!settings) return null;
+  const groups: [keyof SearchSettings, string][] = [
+    ["keywords", "Keywords"],
+    ["countries", "Countries"],
+    ["agencies", "Agencies"],
+  ];
+  const active = groups.filter(([k]) => settings[k].length > 0);
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2 text-xs">
+      <SlidersHorizontal className="size-4 shrink-0 text-primary" aria-hidden />
+      {active.length === 0 ? (
+        <span className="text-muted-foreground">
+          No search settings yet – showing all tenders.
+        </span>
+      ) : (
+        <span className={cn("flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1", !enabled && "opacity-50")}>
+          {active.map(([k, label]) => (
+            <span key={k} className={cn(overridden[k] && "line-through")} title={overridden[k] ? "Replaced by the filter you typed above" : undefined}>
+              <span className="text-muted-foreground">{label}: </span>
+              <span className="font-medium">{settings[k].join(", ")}</span>
+            </span>
+          ))}
+        </span>
+      )}
+      <span className="ml-auto flex items-center gap-3">
+        {active.length > 0 && (
+          <label className="flex items-center gap-2">
+            <Switch checked={enabled} onCheckedChange={onToggle} aria-label="Use my search settings" />
+            Use my settings
+          </label>
+        )}
+        <Link to="/settings" className="font-medium text-primary hover:underline">
+          Edit settings
+        </Link>
+      </span>
+    </div>
   );
 }

@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PageHeader } from "@/components/tea/app-shell";
+import { SearchSettingsSection } from "@/components/tea/search-settings-section";
 import { Pill } from "@/components/tea/badges";
 import { useRole } from "@/components/tea/role-context";
 import { useSettings, useTeaAction, useUsers } from "@/hooks/use-tea";
@@ -117,33 +118,11 @@ function SettingsPage() {
 
       {!isAdmin && (
         <p className="flex items-center gap-2 rounded-lg border bg-muted px-4 py-3 text-sm text-muted-foreground">
-          <Lock className="size-4" /> Read-only. Only the Admin (Zain) can change settings.
+          <Lock className="size-4" /> Tender search settings can be changed by anyone. The rest of this page is read-only: only the Admin (Zain) can change it.
         </p>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <ChipEditor
-          title="Keywords"
-          description="Notices matching these words are imported."
-          values={draft.keywords}
-          editable={isAdmin}
-          onChange={(keywords) => setDraft({ ...draft, keywords })}
-        />
-        <ChipEditor
-          title="Countries"
-          description="Countries we deliver in."
-          values={draft.countries}
-          editable={isAdmin}
-          onChange={(countries) => setDraft({ ...draft, countries })}
-        />
-        <ChipEditor
-          title="Agencies"
-          description="UN agencies to watch."
-          values={draft.agencies}
-          editable={isAdmin}
-          onChange={(agencies) => setDraft({ ...draft, agencies })}
-        />
-      </div>
+      <SearchSettingsSection />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -268,82 +247,6 @@ function SettingsPage() {
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function ChipEditor({
-  title,
-  description,
-  values,
-  editable,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  values: string[];
-  editable: boolean;
-  onChange: (v: string[]) => void;
-}) {
-  const [input, setInput] = useState("");
-  const add = () => {
-    const v = input.trim();
-    if (v && !values.some((x) => x.toLowerCase() === v.toLowerCase())) onChange([...values, v]);
-    setInput("");
-  };
-  return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <ul className="flex flex-wrap gap-1.5">
-          {values.map((v) => (
-            <li
-              key={v}
-              className="inline-flex items-center gap-1 rounded-full border bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground"
-            >
-              {v}
-              {editable && (
-                <button
-                  type="button"
-                  onClick={() => onChange(values.filter((x) => x !== v))}
-                  aria-label={`Remove ${v}`}
-                  className="rounded-full hover:text-status-red"
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-        {editable && (
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              add();
-            }}
-          >
-            <Input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={`Add ${title === "Countries" ? "country" : title === "Agencies" ? "agency" : "keyword"}`}
-              aria-label={`Add to ${title}`}
-            />
-            <Button
-              type="submit"
-              variant="outline"
-              size="icon"
-              disabled={!input.trim()}
-              aria-label="Add"
-            >
-              <Plus />
-            </Button>
-          </form>
-        )}
-      </CardContent>
-    </Card>
   );
 }
 

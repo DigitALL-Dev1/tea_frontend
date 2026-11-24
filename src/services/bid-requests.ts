@@ -23,8 +23,25 @@ export interface BidRequest {
   updated_at: string;
 }
 
+/** AI summary of the tender, written when Kowsalya sends it (see tea_backend/api/tender_summary.py). */
+export interface TenderSummary {
+  title: string;
+  location: string;
+  scope: string;
+  key_details: { label: string; value: string }[];
+  eligibility: string[];
+  deliverables: string[];
+}
+
+export type SummaryStatus = "pending" | "ready" | "failed" | null;
+
 export interface PendingBidRequestWithTender {
-  bid_request: BidRequest;
+  bid_request: BidRequest & {
+    tender_title?: string | null;
+    ai_summary: TenderSummary | null;
+    summary_status: SummaryStatus;
+    summary_error: string | null;
+  };
   tender: {
     notice_id: string;
     published: string;
@@ -194,4 +211,27 @@ export async function getBidRequestById(bidRequestId: number): Promise<BidReques
   }
 
   return await response.json();
+}
+
+
+/**
+ * Re-run the AI summary for a bid request (runs in the background on the server)
+ */
+export async function regenerateBidRequestSummary(bidRequestId: number): Promise<void> {
+  const auth = getStoredAuth();
+  if (!auth) {
+    throw new Error("Not authenticated");
+  }
+
+  const response = await fetch(`${API_BASE}/${bidRequestId}/summary`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${auth.token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ detail: "Failed to regenerate summary" }));
+    throw new Error(error.detail || "Failed to regenerate summary");
+  }
 }

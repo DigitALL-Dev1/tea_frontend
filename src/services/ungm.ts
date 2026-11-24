@@ -36,11 +36,19 @@ export interface UngmSearchFilters {
   sort?: "deadline" | "published";
   limit?: number;
   fetchAll?: boolean;
+  /** false = ignore the saved Keywords/Countries/Agencies (default: apply them). */
+  applySettings?: boolean;
 }
 
 export interface UngmSearchResult {
   count: number;
-  filters: Record<string, unknown>;
+  filters: Record<string, unknown> & {
+    /** Saved keywords the backend searched for (any of them matches). */
+    keywords?: string[];
+    country?: string[];
+    organization?: string[];
+    settings_applied?: boolean;
+  };
   tenders: UngmTender[];
 }
 
@@ -73,6 +81,7 @@ export function buildUngmQuery(f: UngmSearchFilters): URLSearchParams {
   if (f.sort) p.set("sort", f.sort);
   if (f.limit) p.set("limit", String(f.limit));
   if (f.fetchAll) p.set("fetch_all", "true");
+  if (f.applySettings === false) p.set("apply_settings", "false");
   return p;
 }
 

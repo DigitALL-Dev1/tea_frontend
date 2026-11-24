@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { deadlineFormats } from "@/lib/deadline";
 import { Countdown } from "./deadline";
+import { TenderSummaryCard } from "./tender-summary-card";
 
 export function PendingBidRequests() {
   const queryClient = useQueryClient();
@@ -14,7 +15,9 @@ export function PendingBidRequests() {
   const { data: pendingRequests, isLoading } = useQuery({
     queryKey: ["bid-requests", "pending"],
     queryFn: getPendingBidRequestsWithTenders,
-    refetchInterval: 30000, // Refresh every 30 seconds
+    // Every 30 s; every 4 s while an AI summary is still being written
+    refetchInterval: (query) =>
+      query.state.data?.some((r) => r.bid_request.summary_status === "pending") ? 4000 : 30000,
   });
 
   const approveMutation = useMutation({
@@ -184,6 +187,13 @@ export function PendingBidRequests() {
                 </a>
               </div>
             )}
+
+            <TenderSummaryCard
+              bidRequestId={bid_request.id}
+              summary={bid_request.ai_summary}
+              status={bid_request.summary_status}
+              error={bid_request.summary_error}
+            />
 
             {/* Notes */}
             {bid_request.notes && (
