@@ -30,6 +30,17 @@ export interface DashboardDeadline {
   ai_tender_id: number | null;
 }
 
+export interface DashboardOptinReminder {
+  id: number;
+  tender_notice_id: string;
+  title: string | null;
+  agency: string | null;
+  reference: string | null;
+  deadline: string | null;
+  deadline_utc: string | null;
+  optin_approved_at: string;
+}
+
 export interface DashboardProposal {
   id: number;
   tender_notice_id: string;
@@ -63,6 +74,7 @@ export interface DashboardData {
   recent_requests: DashboardRequest[];
   upcoming_deadlines: DashboardDeadline[];
   proposals: DashboardProposal[];
+  optin_reminders: DashboardOptinReminder[];
 }
 
 export async function getDashboard(): Promise<DashboardData> {

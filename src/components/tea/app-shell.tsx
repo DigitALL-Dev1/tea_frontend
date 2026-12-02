@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, FileStack, CheckSquare, BadgeCheck, Sparkles, Settings, UserCircle2, LogOut } from "lucide-react";
+import { LayoutDashboard, FileStack, CheckSquare, BadgeCheck, Sparkles, Settings, UserCircle2, LogOut, Handshake } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { getMyBidRequests } from "@/services/bid-requests";
+import { getCeoApprovals } from "@/services/partners";
 import { ROLE_LABEL, useRole } from "./role-context";
 import { getCurrentUser } from "@/services";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ const NAV = [
   { to: "/tenders", label: "Tenders", icon: FileStack, exact: false, hideFor: [] as string[], showFor: null },
   { to: "/approved-tenders", label: "Approved Tenders", icon: BadgeCheck, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
   { to: "/ai-tenders", label: "AI Processing", icon: Sparkles, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
+  { to: "/partners", label: "Partners", icon: Handshake, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
   { to: "/approvals", label: "Approvals", icon: CheckSquare, exact: false, hideFor: ["kowsalya"] as string[], showFor: null },
   { to: "/settings", label: "Settings", icon: Settings, exact: false, hideFor: [] as string[], showFor: null },
 ] as const;
@@ -41,7 +43,16 @@ function ApprovalCount({ className }: { className?: string }) {
     enabled: isAuthenticated,
     refetchInterval: 30_000,
   });
-  const n = data?.filter((r) => r.bid_status === "pending").length ?? 0;
+  // S05: opt-ins and partner emails waiting for the CEO (same key as the Approvals page list)
+  const { data: ceo } = useQuery({
+    queryKey: ["optin-partners", "ceo-approvals"],
+    queryFn: getCeoApprovals,
+    enabled: isAuthenticated,
+    refetchInterval: 30_000,
+  });
+  const n =
+    (data?.filter((r) => r.bid_status === "pending").length ?? 0) +
+    (ceo ? ceo.optins.length + ceo.emails.length : 0);
   if (!n) return null;
   return (
     <span

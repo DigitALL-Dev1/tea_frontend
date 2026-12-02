@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApprovalsRouteImport } from './routes/approvals'
 import { Route as ApprovedTendersRouteImport } from './routes/approved-tenders'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AiTendersIndexRouteImport } from './routes/ai-tenders/index'
 import { Route as AiTendersAiTenderIdRouteImport } from './routes/ai-tenders/$aiTenderId'
@@ -37,6 +38,11 @@ const ApprovedTendersRoute = ApprovedTendersRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PartnersRoute = PartnersRouteImport.update({
+  id: '/partners',
+  path: '/partners',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -70,6 +76,7 @@ export interface FileRoutesByFullPath {
   '/approvals': typeof ApprovalsRoute
   '/approved-tenders': typeof ApprovedTendersRoute
   '/login': typeof LoginRoute
+  '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
@@ -81,6 +88,7 @@ export interface FileRoutesByTo {
   '/approvals': typeof ApprovalsRoute
   '/approved-tenders': typeof ApprovedTendersRoute
   '/login': typeof LoginRoute
+  '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
@@ -93,6 +101,7 @@ export interface FileRoutesById {
   '/approvals': typeof ApprovalsRoute
   '/approved-tenders': typeof ApprovedTendersRoute
   '/login': typeof LoginRoute
+  '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
@@ -106,6 +115,7 @@ export interface FileRouteTypes {
     | '/approvals'
     | '/approved-tenders'
     | '/login'
+    | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
     | '/tenders/$tenderId'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
     | '/approvals'
     | '/approved-tenders'
     | '/login'
+    | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
     | '/tenders/$tenderId'
@@ -128,6 +139,7 @@ export interface FileRouteTypes {
     | '/approvals'
     | '/approved-tenders'
     | '/login'
+    | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
     | '/tenders/$tenderId'
@@ -140,6 +152,7 @@ export interface RootRouteChildren {
   ApprovalsRoute: typeof ApprovalsRoute
   ApprovedTendersRoute: typeof ApprovedTendersRoute
   LoginRoute: typeof LoginRoute
+  PartnersRoute: typeof PartnersRoute
   SettingsRoute: typeof SettingsRoute
   AiTendersAiTenderIdRoute: typeof AiTendersAiTenderIdRoute
   TendersTenderIdRoute: typeof TendersTenderIdRoute
@@ -175,6 +188,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/partners': {
+      id: '/partners'
+      path: '/partners'
+      fullPath: '/partners'
+      preLoaderRoute: typeof PartnersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -220,6 +240,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApprovalsRoute: ApprovalsRoute,
   ApprovedTendersRoute: ApprovedTendersRoute,
   LoginRoute: LoginRoute,
+  PartnersRoute: PartnersRoute,
   SettingsRoute: SettingsRoute,
   AiTendersAiTenderIdRoute: AiTendersAiTenderIdRoute,
   TendersTenderIdRoute: TendersTenderIdRoute,

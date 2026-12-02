@@ -78,3 +78,130 @@ export function saveProposal(id: number, proposalHtml: string): Promise<AiTender
     `/${id}/proposal`,
   );
 }
+
+// ---------- Tender documents (UNGM Documents tab + user uploads) ----------
+
+export interface TenderDocument {
+  id: number;
+  source: "ungm" | "upload";
+  name: string;
+  size: number;
+  content_type: string | null;
+  created_at: string | null;
+  /** text was extracted, so the AI can read this document */
+  has_text: boolean;
+  text_chars: number | null;
+  uploaded_by: string | null;
+}
+
+export interface TenderDocuments {
+  documents: TenderDocument[];
+  /** last time the UNGM notice was checked for documents (null = never) */
+  ungm_checked_at: string | null;
+}
+
+export const DOC_ACCEPT =
+  ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.rtf,.png,.jpg,.jpeg,.webp,.zip";
+export const MAX_DOC_BYTES = 50 * 1024 * 1024;
+
+export function getTenderDocuments(id: number): Promise<TenderDocuments> {
+  return request<TenderDocuments>(undefined, `/${id}/documents`);
+}
+
+/** Download every document in the UNGM notice's Documents tab that isn't stored yet. */
+export function fetchUngmDocuments(
+  id: number,
+): Promise<TenderDocuments & { added: number; failed: string[] }> {
+  return authFetch(`/${id}/documents/fetch-ungm`, { method: "POST" });
+}
+
+export function uploadTenderDocuments(id: number, files: File[]): Promise<TenderDocuments> {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  return authFetch(`/${id}/documents`, { method: "POST", body: form });
+}
+
+export function deleteTenderDocument(id: number, docId: number): Promise<TenderDocuments> {
+  return authFetch(`/${id}/documents/${docId}`, { method: "DELETE" });
+}
+
+/** Download a stored document (the endpoint needs the auth header, so go through a blob). */
+export async function downloadTenderDocument(id: number, doc: TenderDocument): Promise<void> {
+  const auth = getStoredAuth();
+  if (!auth) throw new Error("Not authenticated");
+  const res = await fetch(`${API_BASE}/${id}/documents/${doc.id}/file`, {
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  if (!res.ok) throw new Error("Download failed");
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: doc.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Like request(), but leaves Content-Type to the browser (needed for FormData bodies). */
+async function authFetch<T>(path: string, init: RequestInit): Promise<T> {
+  const auth = getStoredAuth();
+  if (!auth) throw new Error("Not authenticated");
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ detail: "Request failed" }));
+    throw new Error(error.detail || "Request failed");
+  }
+  return (await response.json()) as T;
+}
+
+// ---------- AI understanding of the tender documents (documents only) ----------
+
+export interface DocumentsAnalysis {
+  summary: string;
+  buyer: string;
+  procurement_type: string;
+  scope_of_work: string[];
+  items_required: { name: string; quantity: string; specification: string }[];
+  eligibility_requirements: string[];
+  documents_to_submit: { name: string; description: string; source_document: string }[];
+  evaluation_criteria: { criterion: string; weight: string }[];
+  key_dates: { event: string; date: string }[];
+  submission_instructions: string;
+  commercial_terms: string[];
+  risks_and_red_flags: string[];
+  clarification_questions: string[];
+  documents_reviewed: { name: string; what_it_is: string }[];
+}
+
+export interface DocumentsAnalysisState {
+  analysis: DocumentsAnalysis | null;
+  analysed_at: string | null;
+  analysed_document_ids: number[];
+  /** documents were added or removed since the analysis ran */
+  outdated: boolean;
+  skipped?: string[];
+}
+
+export interface DocumentsAnswer {
+  answer: string;
+  found_in_documents: boolean;
+  quotes: { document: string; quote: string }[];
+  skipped: string[];
+}
+
+export function getDocumentsAnalysis(id: number): Promise<DocumentsAnalysisState> {
+  return request<DocumentsAnalysisState>(undefined, `/${id}/documents/analysis`);
+}
+
+/** AI reads only the stored documents and returns a structured breakdown (takes ~1–2 min). */
+export function analyseDocuments(id: number): Promise<DocumentsAnalysisState> {
+  return authFetch(`/${id}/documents/analyse`, { method: "POST" });
+}
+
+/** Answer a question from the documents only, with quotes. */
+export function askDocuments(id: number, question: string): Promise<DocumentsAnswer> {
+  return request<DocumentsAnswer>(
+    { method: "POST", body: JSON.stringify({ question }) },
+    `/${id}/documents/ask`,
+  );
+}

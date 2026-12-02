@@ -23,6 +23,7 @@ import {
   copyRichText,
   downloadAsWord,
 } from "@/components/tea/proposal-editor";
+import { TenderDocuments } from "@/components/tea/tender-documents";
 import { getAiTender, saveProposal, type AiTenderDetail } from "@/services/ai-tenders";
 import { cn } from "@/lib/utils";
 
@@ -235,6 +236,8 @@ function ProposalPage() {
           </Button>
         </div>
       </div>
+
+      <TenderDocuments aiTenderId={t.id} />
 
       <ProposalEditor key={t.id} content={t.proposal_html} onChange={onChange} onReady={onReady} />
     </div>

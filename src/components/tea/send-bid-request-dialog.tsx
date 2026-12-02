@@ -74,7 +74,7 @@ export function SendBidRequestDialog({
         {children || (
           <Button size="sm" variant="outline" className="gap-1">
             <Send className="size-3.5" />
-            Send to Bernard
+            Send
           </Button>
         )}
       </DialogTrigger>

@@ -11,6 +11,7 @@ import {
   Inbox,
   Send,
   Sparkles,
+  UserCheck,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import {
   getDashboard,
   type DashboardData,
   type DashboardDeadline,
+  type DashboardOptinReminder,
   type DashboardProposal,
   type DashboardRequest,
 } from "@/services/dashboard";
@@ -224,6 +226,47 @@ function DeadlineList({ items, now }: { items: DashboardDeadline[]; now: Date | 
   );
 }
 
+/** S05 opt-in approved by the CEO but not yet marked opted in: a reminder for the owner, and –
+ * filtered to `urgentOnly` – an escalation for the CEO near the deadline. */
+function OptinReminderList({
+  items,
+  now,
+  urgentOnly,
+}: {
+  items: DashboardOptinReminder[];
+  now: Date | null;
+  urgentOnly?: boolean;
+}) {
+  const filtered = urgentOnly ? items.filter((t) => timeLeft(t.deadline_utc, now)?.urgent) : items;
+  if (filtered.length === 0) {
+    return <Empty text={urgentOnly ? "Nothing close to deadline" : "Nothing waiting to opt in"} />;
+  }
+  return (
+    <ul className="divide-y">
+      {filtered.map((t) => (
+        <li key={t.id}>
+          <Link
+            to="/approved-tenders"
+            search={{ id: t.id }}
+            className="flex items-center gap-3 px-4 py-3 hover:bg-muted/50"
+          >
+            <UserCheck className="size-4 shrink-0 text-primary" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">
+                Opt in to {t.reference || titleOf(t)}
+              </span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {[t.agency, t.deadline].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+            <DeadlineBadge utc={t.deadline_utc} now={now} />
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const PROPOSAL_LABEL: Record<DashboardProposal["proposal_source"], string> = {
   template: "Outline",
   ai: "AI draft",
@@ -301,6 +344,9 @@ function KowsalyaDashboard({ data, now }: { data: DashboardData; now: Date | nul
         <Panel title="Proposals" to="/ai-tenders">
           <ProposalList items={data.proposals} now={now} />
         </Panel>
+        <Panel title="Opt-in reminders" className="lg:col-span-2">
+          <OptinReminderList items={data.optin_reminders} now={now} />
+        </Panel>
         <Panel title="My bid requests" to="/tenders" className="lg:col-span-2">
           <RequestList
             items={data.recent_requests}
@@ -332,6 +378,9 @@ function BernardDashboard({ data, now }: { data: DashboardData; now: Date | null
         </Panel>
         <Panel title="Upcoming deadlines">
           <DeadlineListPlain items={data.upcoming_deadlines} now={now} />
+        </Panel>
+        <Panel title="Opt-in escalations (near deadline)" className="lg:col-span-2">
+          <OptinReminderList items={data.optin_reminders} now={now} urgentOnly />
         </Panel>
         <Panel title="Recently decided" to="/approvals" className="lg:col-span-2">
           <RequestList items={decided} now={now} emptyText="No decisions yet" />

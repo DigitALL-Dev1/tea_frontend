@@ -74,6 +74,7 @@
   --color-status-green-soft: var(--status-green-soft);
   --color-status-amber: var(--status-amber);
   --color-status-amber-soft: var(--status-amber-soft);
+  --color-status-yellow: var(--status-amber);
   --color-status-red: var(--status-red);
   --color-status-red-soft: var(--status-red-soft);
   --color-status-blue: var(--status-blue);
