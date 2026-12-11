@@ -5,9 +5,12 @@ import type { Editor } from "@tiptap/react";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   FileDown,
+  FileText,
+  FilePlus2,
   Loader2,
   Printer,
   Save,
@@ -15,6 +18,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRole } from "@/components/tea/role-context";
 import {
@@ -24,7 +33,10 @@ import {
   downloadAsWord,
 } from "@/components/tea/proposal-editor";
 import { TenderDocuments } from "@/components/tea/tender-documents";
-import { getAiTender, saveProposal, type AiTenderDetail } from "@/services/ai-tenders";
+import { ProposalDraft } from "@/components/tea/proposal-draft";
+import { ProposalReviewPanel } from "@/components/tea/proposal-review";
+import { ProposalCoverPage, renderCover } from "@/components/tea/proposal-cover";
+import { downloadProposalPdf, getAiTender, getStandardAnnexes, saveProposal, type AiTenderDetail, type ProposalCover } from "@/services/ai-tenders";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ai-tenders/$aiTenderId")({
@@ -35,7 +47,7 @@ export const Route = createFileRoute("/ai-tenders/$aiTenderId")({
 });
 
 const SOURCE_LABEL: Record<AiTenderDetail["proposal_source"], string> = {
-  template: "Starter outline – the AI draft will replace it",
+  template: "Empty – not saved yet",
   ai: "AI draft",
   user: "Edited",
 };
@@ -56,6 +68,8 @@ function ProposalPage() {
   const editorRef = useRef<Editor | null>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  // cover page text being edited (null = use the saved one)
+  const [cover, setCover] = useState<ProposalCover | null>(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["ai-tenders", id],
@@ -65,9 +79,10 @@ function ProposalPage() {
   });
 
   const save = useMutation({
-    mutationFn: (content: string) => saveProposal(id, content),
+    mutationFn: (content: string) => saveProposal(id, content, cover ?? undefined),
     onSuccess: (updated) => {
       qc.setQueryData(["ai-tenders", id], updated);
+      setCover(null);
       setDirty(false);
       toast.success("Proposal saved");
     },
@@ -77,6 +92,12 @@ function ProposalPage() {
   const doSave = useCallback(() => {
     const content = editorRef.current?.getHTML() ?? html;
     if (content && !save.isPending) save.mutate(content);
+  }, [html, save]);
+
+  // Step 6/7 (Check & review): saves the editor content first, so the check runs on what's on screen.
+  const saveFirst = useCallback(async () => {
+    const content = editorRef.current?.getHTML() ?? html;
+    if (content) await save.mutateAsync(content);
   }, [html, save]);
 
   // Ctrl/Cmd+S saves
@@ -107,6 +128,18 @@ function ProposalPage() {
   }, []);
   const onReady = useCallback((editor: Editor) => {
     editorRef.current = editor;
+  }, []);
+
+  // Tender documents panel -> append analysis / answers at the end of the proposal
+  const insertIntoProposal = useCallback((content: string, message?: string) => {
+    const editor = editorRef.current;
+    if (!editor) {
+      toast.error("The editor is still loading, try again in a moment");
+      return;
+    }
+    editor.chain().focus("end").insertContent(content).run();
+    editor.view.dom.scrollIntoView({ behavior: "smooth", block: "end" });
+    toast.success(message ?? "Added to the end of the proposal – remember to Save");
   }, []);
 
   if (username !== "kowsalya") {
@@ -140,10 +173,38 @@ function ProposalPage() {
 
   const t = data;
   const currentHtml = () => editorRef.current?.getHTML() ?? html ?? t.proposal_html;
+  const currentCover = cover ?? t.proposal_cover;
 
-  const exportWord = () => {
-    downloadAsWord(currentHtml(), fileNameFor(t));
-    toast.success("Word document downloaded");
+  const exportWord = async () => {
+    let coverJpeg: string | undefined;
+    try {
+      coverJpeg = await renderCover(currentCover);
+    } catch {
+      toast.warning("Cover page could not be drawn – downloading without it");
+    }
+    const toastId = toast.loading("Preparing the Word document (packing images)…");
+    try {
+      await downloadAsWord(currentHtml(), fileNameFor(t), coverJpeg);
+      toast.success("Word document downloaded", { id: toastId });
+    } catch (e) {
+      toast.error("Could not build the Word document", { id: toastId, description: (e as Error).message });
+    }
+  };
+
+  const exportPdf = async () => {
+    let coverJpeg: string | undefined;
+    try {
+      coverJpeg = await renderCover(currentCover);
+    } catch {
+      toast.warning("Cover page could not be drawn – downloading without it");
+    }
+    const toastId = toast.loading("Preparing the PDF…");
+    try {
+      await downloadProposalPdf(t.id, currentHtml(), fileNameFor(t), coverJpeg);
+      toast.success("PDF downloaded", { id: toastId });
+    } catch (e) {
+      toast.error("Could not build the PDF", { id: toastId, description: (e as Error).message });
+    }
   };
 
   const copy = async () => {
@@ -156,20 +217,36 @@ function ProposalPage() {
     }
   };
 
-  const print = () => {
+  const print = async () => {
     const w = window.open("", "_blank", "noopener=no");
     if (!w) {
       toast.error("Allow pop-ups to print");
       return;
     }
+    let coverImg = "";
+    try {
+      coverImg = `<div class="cover"><img src="${await renderCover(currentCover)}" alt="Cover"></div>`;
+    } catch {
+      /* print without the cover */
+    }
     w.document.write(
-      `<!doctype html><html><head><meta charset="utf-8"><title>${fileNameFor(t)}</title>` +
-        `<style>@page{margin:2cm} ${PROPOSAL_DOC_CSS}</style></head><body>${currentHtml()}</body></html>`,
+      `<!doctype html><html><head><meta charset="utf-8"><base href="${window.location.origin}/"><title>${fileNameFor(t)}</title>` +
+        `<style>@page{margin:2cm} @page :first{margin:0} ` +
+        `.cover{width:210mm;height:296mm;page-break-after:always;break-after:page} ` +
+        `.cover img{width:100%;height:100%;display:block} ${PROPOSAL_DOC_CSS}</style></head>` +
+        `<body>${coverImg}${currentHtml()}</body></html>`,
     );
     w.document.close();
+    // wait for the cover and annex pictures before opening the print dialog
+    const imgs = Array.from(w.document.images);
+    imgs.forEach((im) => (im.loading = "eager"));
+    await Promise.all(
+      imgs.map((im) => (im.complete ? null : new Promise((r) => ((im.onload = r), (im.onerror = r))))),
+    );
     w.focus();
     w.print();
   };
+
 
   return (
     <div className="space-y-4">
@@ -225,21 +302,65 @@ function ProposalPage() {
             {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             Save
           </Button>
-          <Button variant="outline" onClick={exportWord} className="gap-1.5">
-            <FileDown className="size-4" /> Download Word
-          </Button>
+          {!(html ?? t.proposal_html).includes("Annex III") && (
+            <Button
+              variant="outline"
+              className="gap-1.5"
+              onClick={() =>
+                getStandardAnnexes()
+                  .then((a) => insertIntoProposal(a.html, "Standard annexes added at the end – remember to Save"))
+                  .catch((e: Error) => toast.error("Could not load the annexes", { description: e.message }))
+              }
+              title="Insert GREEN's standard annexes (project references, CVs, certificates, financials)"
+            >
+              <FilePlus2 className="size-4" /> Add standard annexes
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="gap-1.5">
+                <FileDown className="size-4" /> Download <ChevronDown className="size-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void exportWord()} className="gap-2">
+                <FileDown className="size-4" /> Word document (.doc)
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void exportPdf()} className="gap-2">
+                <FileText className="size-4" /> PDF (.pdf)
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button variant="outline" onClick={() => void copy()} className="gap-1.5">
             <Copy className="size-4" /> Copy
           </Button>
-          <Button variant="ghost" size="icon" onClick={print} title="Print or save as PDF" aria-label="Print or save as PDF">
+          <Button variant="ghost" size="icon" onClick={() => void print()} title="Print or save as PDF" aria-label="Print or save as PDF">
             <Printer className="size-4" />
           </Button>
         </div>
       </div>
 
-      <TenderDocuments aiTenderId={t.id} />
+      <TenderDocuments aiTenderId={t.id} noticeDeadline={t.deadline} onInsert={insertIntoProposal} />
 
-      <ProposalEditor key={t.id} content={t.proposal_html} onChange={onChange} onReady={onReady} />
+      <ProposalDraft aiTenderId={t.id} onInsert={insertIntoProposal} />
+
+      <ProposalEditor
+        key={t.id}
+        content={t.proposal_html}
+        onChange={onChange}
+        onReady={onReady}
+        before={
+          <ProposalCoverPage
+            cover={currentCover}
+            onChange={(c) => {
+              setCover(c);
+              setDirty(true);
+            }}
+          />
+        }
+      />
+
+      <ProposalReviewPanel aiTenderId={t.id} dirty={dirty} saveFirst={saveFirst} />
     </div>
   );
 }

@@ -209,6 +209,8 @@
 .proposal-doc mark { background: #fff59d; padding: 0 1px; }
 .proposal-doc a { color: #2563eb; text-decoration: underline; }
 .proposal-doc em { color: inherit; }
+.proposal-doc img { display: block; max-width: 100%; height: auto; margin: 0.6em 0; }
+.proposal-doc img.ProseMirror-selectednode { outline: 2px solid #3b82f6; }
 .proposal-doc table { border-collapse: collapse; width: 100%; table-layout: fixed; overflow: hidden; }
 .proposal-doc th, .proposal-doc td {
   border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; text-align: left; position: relative;

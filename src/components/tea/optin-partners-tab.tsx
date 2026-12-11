@@ -4,7 +4,7 @@
  * 2. Partner: AI finds local partners online, Gmail chat (with attachments) per partner –
  *    or "Partner not needed".
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -79,6 +79,8 @@ export function OptinPartnersTab({ approvedTenderId }: { approvedTenderId: numbe
   const { data, isLoading, error } = useQuery({
     queryKey: stageKey(approvedTenderId),
     queryFn: () => getStage(approvedTenderId),
+    // the partner web search runs in the background: check every 5 s until it finishes
+    refetchInterval: (q) => (q.state.data?.stage.partner_search_status === "running" ? 5000 : false),
   });
 
   if (isLoading) return <Skeleton className="h-96" />;
@@ -200,7 +202,22 @@ function PartnerSection({ s }: { s: StageState }) {
   const [pick, setPick] = useState("");
   const anyConfirmed = s.partners.some((p) => p.confirmed);
 
-  const shortlist = useStageMutation(id, () => aiShortlist(id), "Partner search finished");
+  const qc = useQueryClient();
+  const shortlist = useStageMutation(id, () => aiShortlist(id));
+  const searchStatus = s.stage.partner_search_status;
+  const searching = shortlist.isPending || searchStatus === "running";
+  // tell the user when the background search finishes (only for a status change seen on this page)
+  const lastStatus = useRef(searchStatus);
+  useEffect(() => {
+    if (lastStatus.current === "running" && searchStatus === "done") {
+      toast.success("Partner search finished");
+      void qc.invalidateQueries({ queryKey: ["partners"] });
+    }
+    if (lastStatus.current === "running" && searchStatus === "failed") {
+      toast.error("Partner search failed", { description: s.stage.partner_search_error ?? undefined });
+    }
+    lastStatus.current = searchStatus;
+  }, [searchStatus, s.stage.partner_search_error, qc]);
   const suggest = useStageMutation(id, () => aiPartnerRecommendation(id), "AI suggestion ready");
   const setMode = useStageMutation(id, (m: "undecided" | "not_needed") =>
     updateStage(id, {
@@ -301,15 +318,11 @@ function PartnerSection({ s }: { s: StageState }) {
           <div className="flex flex-wrap gap-2">
             <Button
               className="gap-1.5"
-              disabled={shortlist.isPending}
+              disabled={searching}
               onClick={() => shortlist.mutate(undefined)}
             >
-              {shortlist.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Sparkles className="size-4" />
-              )}
-              {shortlist.isPending ? "Searching the web (1–3 min)…" : "AI find partners online"}
+              {searching ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+              {searching ? "Searching the web (1–3 min)…" : "AI find partners online"}
             </Button>
             <Select
               value={pick}
@@ -363,6 +376,12 @@ function PartnerSection({ s }: { s: StageState }) {
                 Confirm – bidding alone
               </Button>
             </div>
+          )}
+
+          {searchStatus === "failed" && s.stage.partner_search_error && (
+            <p className="rounded-md bg-status-red-soft p-2 text-xs text-status-red">
+              Last partner search failed: {s.stage.partner_search_error}
+            </p>
           )}
 
           {s.stage.partner_search_summary && (

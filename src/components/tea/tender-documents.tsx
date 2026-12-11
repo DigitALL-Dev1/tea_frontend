@@ -5,8 +5,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  CheckCircle2,
   Download,
+  Eye,
   FileText,
+  FilePlus2,
   FolderOpen,
   Globe,
   Loader2,
@@ -16,13 +19,19 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { DocumentsInsight } from "@/components/tea/documents-insight";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DocTypeBadge, DocumentsInsight } from "@/components/tea/documents-insight";
+import { DocumentPreview } from "@/components/tea/document-preview";
 import {
   DOC_ACCEPT,
   MAX_DOC_BYTES,
   deleteTenderDocument,
   downloadTenderDocument,
   fetchUngmDocuments,
+  canAddToEditor,
+  confirmDocuments,
+  setDocumentIncluded,
+  getDocumentHtml,
   getTenderDocuments,
   uploadTenderDocuments,
   type TenderDocument,
@@ -35,7 +44,17 @@ function fmtSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
+export function TenderDocuments({
+  aiTenderId,
+  noticeDeadline,
+  onInsert,
+}: {
+  aiTenderId: number;
+  /** deadline on the UNGM notice, shown when the documents don't state one */
+  noticeDeadline?: string | null | undefined;
+  /** put HTML into the proposal editor */
+  onInsert?: ((html: string) => void) | undefined;
+}) {
   const qc = useQueryClient();
   const key = ["ai-tenders", aiTenderId, "documents"];
   const inputRef = useRef<HTMLInputElement>(null);
@@ -95,6 +114,24 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
     onError: (e: Error) => toast.error("Could not delete", { description: e.message }),
   });
 
+  // Step 3: tick Include / Skip, then confirm the list for the next steps
+  const include = useMutation({
+    mutationFn: ({ doc, included }: { doc: TenderDocument; included: boolean }) =>
+      setDocumentIncluded(aiTenderId, doc.id, included),
+    onSuccess: (res) => qc.setQueryData(key, res),
+    onError: (e: Error) => toast.error("Could not change the file", { description: e.message }),
+  });
+  const confirm = useMutation({
+    mutationFn: () => confirmDocuments(aiTenderId),
+    onSuccess: (res) => {
+      qc.setQueryData(key, res);
+      // the server starts the Tender Brief pipeline right away; pick up its "running" status
+      void qc.invalidateQueries({ queryKey: ["ai-tenders", aiTenderId, "documents-analysis"] });
+      toast.success("File list confirmed – reading the documents…");
+    },
+    onError: (e: Error) => toast.error("Could not confirm the files", { description: e.message }),
+  });
+
   const addFiles = (list: FileList | null) => {
     const files = Array.from(list ?? []);
     if (!files.length) return;
@@ -108,6 +145,30 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
 
   const docs = data?.documents ?? [];
   const busy = fetchUngm.isPending || upload.isPending;
+
+  // Put document contents into the proposal editor as they are (converted on the server, no AI).
+  const [adding, setAdding] = useState<number | "all" | null>(null);
+  const addToProposal = async (list: TenderDocument[], which: number | "all") => {
+    if (!onInsert || adding !== null) return;
+    setAdding(which);
+    const parts: string[] = [];
+    const failed: string[] = [];
+    for (const d of list) {
+      try {
+        const res = await getDocumentHtml(aiTenderId, d.id);
+        parts.push(`<h2>${escapeHtml(d.name)}</h2>${res.html}`);
+      } catch (e) {
+        failed.push(`${d.name}: ${(e as Error).message}`);
+      }
+    }
+    setAdding(null);
+    if (parts.length) onInsert(parts.join(""));
+    if (failed.length) toast.error("Some documents could not be added", { description: failed.join("; ") });
+  };
+  const addable = docs.filter((d) => d.included && canAddToEditor(d.name));
+  const includedCount = docs.filter((d) => d.included).length;
+  const [previewing, setPreviewing] = useState<TenderDocument | null>(null);
+  const confirmation = data?.confirmation;
 
   return (
     <section
@@ -137,6 +198,19 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {onInsert && addable.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              disabled={adding !== null}
+              onClick={() => void addToProposal(addable, "all")}
+              title="Insert the content of every document at the end of the proposal (no AI)"
+            >
+              {adding === "all" ? <Loader2 className="size-4 animate-spin" /> : <FilePlus2 className="size-4" />}
+              Add all to proposal
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -192,14 +266,56 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
             )}
           </button>
         ) : (
+          <>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs">
+            <span>
+              <span className="font-semibold">Step 3 · Confirm files</span>
+              <span className="text-muted-foreground">
+                {" "}
+                – tick the files to use for the proposal; {includedCount} of {docs.length} included.
+              </span>
+            </span>
+            {confirmation?.confirmed ? (
+              <span className="inline-flex items-center gap-1 font-medium text-status-green">
+                <CheckCircle2 className="size-3.5" /> Confirmed
+                {confirmation.confirmed_by ? ` by ${confirmation.confirmed_by}` : ""}
+              </span>
+            ) : (
+              <Button
+                size="sm"
+                className="h-7 gap-1.5"
+                disabled={confirm.isPending || include.isPending || includedCount === 0}
+                onClick={() => confirm.mutate()}
+              >
+                {confirm.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                {confirmation?.confirmed_at ? "Confirm changes" : `Confirm ${includedCount} file${includedCount === 1 ? "" : "s"}`}
+              </Button>
+            )}
+          </div>
           <ul className="divide-y rounded-md border">
             {docs.map((d) => (
-              <li key={d.id} className="flex items-center gap-3 px-3 py-2">
-                <FileText className="size-4 shrink-0 text-primary" aria-hidden />
+              <li key={d.id} className={cn("flex items-center gap-3 px-3 py-2", !d.included && "bg-muted/30")}>
+                <Checkbox
+                  checked={d.included}
+                  disabled={include.isPending}
+                  onCheckedChange={(v) => include.mutate({ doc: d, included: v === true })}
+                  aria-label={`${d.included ? "Skip" : "Include"} ${d.name}`}
+                  title={d.included ? "Included – untick to skip this file" : "Skipped – tick to include"}
+                />
+                <FileText className={cn("size-4 shrink-0 text-primary", !d.included && "opacity-40")} aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium" title={d.name}>
-                    {d.name}
+                  <p className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    <span className={cn("truncate", !d.included && "text-muted-foreground line-through")} title={d.name}>
+                      {d.name}
+                    </span>
+                    {d.doc_type && <DocTypeBadge type={d.doc_type} />}
+                    {!d.included && <span className="text-xs font-normal text-muted-foreground">Skipped</span>}
                   </p>
+                  {d.doc_summary && (
+                    <p className="truncate text-xs text-muted-foreground" title={d.doc_summary}>
+                      {d.doc_summary}
+                    </p>
+                  )}
                   <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     {d.source === "ungm" ? (
                       <span className="inline-flex items-center gap-1">
@@ -214,6 +330,33 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
                     </span>
                   </p>
                 </div>
+                {onInsert && canAddToEditor(d.name) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1 px-2 text-xs"
+                    disabled={adding !== null}
+                    onClick={() => void addToProposal([d], d.id)}
+                    title="Insert this document's content at the end of the proposal (no AI)"
+                  >
+                    {adding === d.id ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <FilePlus2 className="size-3.5" />
+                    )}
+                    Add to proposal
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  aria-label={`Preview ${d.name}`}
+                  title="Preview"
+                  onClick={() => setPreviewing(d)}
+                >
+                  <Eye className="size-4" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -240,10 +383,20 @@ export function TenderDocuments({ aiTenderId }: { aiTenderId: number }) {
               </li>
             ))}
           </ul>
+          </>
         )}
       </div>
 
-      <DocumentsInsight aiTenderId={aiTenderId} hasDocuments={docs.some((d) => d.has_text || /\.(pdf|png|jpe?g|webp)$/i.test(d.name))} />
+      {previewing && (
+        <DocumentPreview aiTenderId={aiTenderId} doc={previewing} onClose={() => setPreviewing(null)} />
+      )}
+
+      <DocumentsInsight aiTenderId={aiTenderId} noticeDeadline={noticeDeadline} onInsert={onInsert} hasDocuments={docs.some((d) => d.included && (d.has_text || /\.(pdf|png|jpe?g|webp)$/i.test(d.name)))} confirmed={confirmation?.confirmed ?? false} />
     </section>
   );
 }
+
+function escapeHtml(v: string) {
+  return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+

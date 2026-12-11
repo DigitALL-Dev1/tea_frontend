@@ -148,6 +148,9 @@ export interface StageState {
     partner_ai_suggestion: "needed" | "not_needed" | null;
     partner_ai_reason: string | null;
     partner_search_summary: string | null;
+    /** background web search: null (never run) | running | done | failed */
+    partner_search_status: "running" | "done" | "failed" | null;
+    partner_search_error: string | null;
   };
   partners: TenderPartner[];
   is_ceo: boolean;
@@ -177,6 +180,7 @@ export const uploadOptinScreenshot = (id: number, file: File) => {
 };
 export const addTenderPartner = (id: number, partnerId: number) =>
   call<StageState>(`${STAGE}/${id}/partners`, json("POST", { partner_id: partnerId }));
+/** Starts the partner web search in the background; poll getStage until it isn't "running". */
 export const aiShortlist = (id: number) =>
   call<StageState>(`${STAGE}/${id}/shortlist`, json("POST"));
 export const aiPartnerRecommendation = (id: number) =>

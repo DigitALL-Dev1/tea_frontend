@@ -3,12 +3,14 @@
  * The AI writes the first draft as HTML; the user edits it here and exports to Word.
  */
 import { useEffect } from "react";
+import type React from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import Highlight from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import Image from "@tiptap/extension-image";
 import {
   AlignCenter,
   AlignJustify,
@@ -37,9 +39,13 @@ interface ProposalEditorProps {
   content: string;
   onChange: (html: string) => void;
   onReady?: (editor: Editor) => void;
+  /** Shown above the editable page, e.g. the cover page */
+  before?: React.ReactNode;
+  /** false = read-only (e.g. while the proposal is with Technical review) */
+  editable?: boolean;
 }
 
-export function ProposalEditor({ content, onChange, onReady }: ProposalEditorProps) {
+export function ProposalEditor({ content, onChange, onReady, before, editable = true }: ProposalEditorProps) {
   const editor = useEditor({
     immediatelyRender: false, // SSR: render on the client only
     extensions: [
@@ -51,6 +57,9 @@ export function ProposalEditor({ content, onChange, onReady }: ProposalEditorPro
       TableRow,
       TableHeader,
       TableCell,
+      // pictures in the standard annexes (photos, scanned certificates); lazy so 90+ images
+      // don't all load at once
+      Image.configure({ inline: false, allowBase64: true, HTMLAttributes: { loading: "lazy" } }),
     ],
     content,
     editorProps: { attributes: { class: "proposal-doc", spellcheck: "true" } },
@@ -61,10 +70,15 @@ export function ProposalEditor({ content, onChange, onReady }: ProposalEditorPro
     if (editor && onReady) onReady(editor);
   }, [editor, onReady]);
 
+  useEffect(() => {
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable);
+  }, [editor, editable]);
+
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
-      {editor && <Toolbar editor={editor} />}
+      {editor && editable && <Toolbar editor={editor} />}
       <div className="max-h-[calc(100vh-15rem)] min-h-[60vh] overflow-y-auto bg-muted/60 px-2 py-6 sm:px-6">
+        {before}
         <div className="mx-auto w-full max-w-[816px] rounded-sm bg-white px-6 py-10 text-neutral-900 shadow-md sm:px-16 sm:py-14">
           {editor ? (
             <EditorContent editor={editor} />
@@ -259,13 +273,94 @@ export const PROPOSAL_DOC_CSS = `
 `;
 
 /** Download the proposal as a Word document. */
-export function downloadAsWord(html: string, fileName: string) {
-  const doc = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-<head><meta charset="utf-8"><title>${escapeHtml(fileName)}</title>
+/**
+ * Download the proposal as a Word document. With a cover (JPEG data URL) the file is built as
+ * MHTML so Word shows the embedded image: the cover is a full-bleed first page (its own section
+ * with zero margins) and the proposal follows with normal margins.
+ */
+export async function downloadAsWord(html: string, fileName: string, coverJpeg?: string) {
+  const head = `<head><meta charset="utf-8"><title>${escapeHtml(fileName)}</title>
 <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->
-<style>@page { size: 21cm 29.7cm; margin: 2.5cm 2.2cm; } ${PROPOSAL_DOC_CSS}</style></head>
-<body>${html}</body></html>`;
-  const blob = new Blob(["﻿", doc], { type: "application/msword" });
+<style>
+@page { size: 21cm 29.7cm; margin: 2.5cm 2.2cm; }
+@page Cover { size: 21cm 29.7cm; margin: 0cm; mso-header-margin: 0cm; mso-footer-margin: 0cm; }
+div.Cover { page: Cover; }
+@page Body { size: 21cm 29.7cm; margin: 2.5cm 2.2cm; }
+div.Body { page: Body; }
+img { max-width: 16.5cm; }
+${PROPOSAL_DOC_CSS}
+</style></head>`;
+  const ns = `xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"`;
+
+  // Pictures referenced by URL (standard annexes) are fetched and packed into the file,
+  // because a Word document can't load images from the website.
+  const parts: { location: string; type: string; base64: string }[] = [];
+  const urls = [...new Set([...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m) => m[1]!))].filter(
+    (u) => !u.startsWith("data:"),
+  );
+  const fetched = await Promise.all(
+    urls.map(async (u, i) => {
+      try {
+        const res = await fetch(u);
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        const base64 = await blobToBase64(blob);
+        const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg");
+        return { url: u, location: `proposal_files/image${i + 1}.${ext}`, type: blob.type || "image/jpeg", base64 };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  for (const f of fetched) {
+    if (!f) continue;
+    html = html.split(`src="${f.url}"`).join(`src="${f.location}"`);
+    parts.push({ location: f.location, type: f.type, base64: f.base64 });
+  }
+  if (coverJpeg) {
+    parts.push({ location: "proposal_files/cover.jpg", type: "image/jpeg", base64: coverJpeg.slice(coverJpeg.indexOf(",") + 1) });
+  }
+
+  let blob: Blob;
+  if (parts.length) {
+    const body = coverJpeg
+      ? `<div class="Cover"><p style="margin:0;line-height:0"><img width="793" height="1120" src="proposal_files/cover.jpg" alt="Cover"></p></div>` +
+        `<br clear="all" style="page-break-before:always;mso-break-type:section-break">` +
+        `<div class="Body">${html}</div>`
+      : html;
+    const doc = `<html ${ns}>${head}<body>${body}</body></html>`;
+    const boundary = "----=_NextPart_TEA_Proposal";
+    const CRLF = "\r\n";
+    const b64Html = utf8ToBase64(doc).replace(/.{76}/g, `$&${CRLF}`);
+    const mhtml = [
+      "MIME-Version: 1.0",
+      `Content-Type: multipart/related; boundary="${boundary}"; type="text/html"`,
+      "",
+      `--${boundary}`,
+      'Content-Type: text/html; charset="utf-8"',
+      "Content-Transfer-Encoding: base64",
+      "Content-Location: file:///C:/proposal.htm",
+      "",
+      b64Html,
+      "",
+      ...parts.flatMap((p) => [
+        `--${boundary}`,
+        `Content-Type: ${p.type}`,
+        "Content-Transfer-Encoding: base64",
+        `Content-Location: file:///C:/${p.location}`,
+        "",
+        p.base64.replace(/.{76}/g, `$&${CRLF}`),
+        "",
+      ]),
+      `--${boundary}--`,
+      "",
+    ].join(CRLF);
+    blob = new Blob([mhtml], { type: "application/msword" });
+  } else {
+    const doc = `<html ${ns}>${head}<body>${html}</body></html>`;
+    blob = new Blob(["\ufeff", doc], { type: "application/msword" });
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -274,6 +369,24 @@ export function downloadAsWord(html: string, fileName: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function blobToBase64(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(",") + 1));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+function utf8ToBase64(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
 }
 
 /** Copy the proposal as rich text, so pasting into Word keeps the formatting. */
