@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, FileStack, CheckSquare, BadgeCheck, Sparkles, Settings, UserCircle2, LogOut, Handshake } from "lucide-react";
+import { LayoutDashboard, FileStack, CheckSquare, BadgeCheck, Sparkles, Settings, UserCircle2, LogOut, Handshake, Truck, ClipboardCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -22,6 +22,8 @@ const NAV = [
   { to: "/tenders", label: "Tenders", icon: FileStack, exact: false, hideFor: [] as string[], showFor: null },
   { to: "/approved-tenders", label: "Approved Tenders", icon: BadgeCheck, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
   { to: "/ai-tenders", label: "AI Processing", icon: Sparkles, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
+  { to: "/supplier-quotes", label: "Supplier Quotes", icon: Truck, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
+  { to: "/submission", label: "Submission", icon: ClipboardCheck, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
   { to: "/partners", label: "Partners", icon: Handshake, exact: false, hideFor: [] as string[], showFor: ["kowsalya"] as string[] },
   { to: "/approvals", label: "Approvals", icon: CheckSquare, exact: false, hideFor: ["kowsalya"] as string[], showFor: null },
   { to: "/settings", label: "Settings", icon: Settings, exact: false, hideFor: [] as string[], showFor: null },

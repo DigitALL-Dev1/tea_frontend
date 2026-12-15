@@ -33,10 +33,17 @@ import {
   downloadAsWord,
 } from "@/components/tea/proposal-editor";
 import { TenderDocuments } from "@/components/tea/tender-documents";
-import { ProposalDraft } from "@/components/tea/proposal-draft";
-import { ProposalReviewPanel } from "@/components/tea/proposal-review";
+import { SupplierQuotesSection } from "@/components/tea/supplier-quotes-section";
 import { ProposalCoverPage, renderCover } from "@/components/tea/proposal-cover";
-import { downloadProposalPdf, getAiTender, getStandardAnnexes, saveProposal, type AiTenderDetail, type ProposalCover } from "@/services/ai-tenders";
+import {
+  downloadCitedKnowledgeBaseItems,
+  downloadProposalPdf,
+  getAiTender,
+  getStandardAnnexes,
+  saveProposal,
+  type AiTenderDetail,
+  type ProposalCover,
+} from "@/services/ai-tenders";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ai-tenders/$aiTenderId")({
@@ -92,12 +99,6 @@ function ProposalPage() {
   const doSave = useCallback(() => {
     const content = editorRef.current?.getHTML() ?? html;
     if (content && !save.isPending) save.mutate(content);
-  }, [html, save]);
-
-  // Step 6/7 (Check & review): saves the editor content first, so the check runs on what's on screen.
-  const saveFirst = useCallback(async () => {
-    const content = editorRef.current?.getHTML() ?? html;
-    if (content) await save.mutateAsync(content);
   }, [html, save]);
 
   // Ctrl/Cmd+S saves
@@ -204,6 +205,16 @@ function ProposalPage() {
       toast.success("PDF downloaded", { id: toastId });
     } catch (e) {
       toast.error("Could not build the PDF", { id: toastId, description: (e as Error).message });
+    }
+  };
+
+  const exportAnnexes = async () => {
+    const toastId = toast.loading("Packing the cited knowledge base files…");
+    try {
+      await downloadCitedKnowledgeBaseItems(t.id, `${fileNameFor(t)} - annexes`);
+      toast.success("Annexes downloaded", { id: toastId });
+    } catch (e) {
+      toast.error("Could not build the annexes zip", { id: toastId, description: (e as Error).message });
     }
   };
 
@@ -329,6 +340,9 @@ function ProposalPage() {
               <DropdownMenuItem onSelect={() => void exportPdf()} className="gap-2">
                 <FileText className="size-4" /> PDF (.pdf)
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void exportAnnexes()} className="gap-2">
+                <FileDown className="size-4" /> Cited annexes (.zip)
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="outline" onClick={() => void copy()} className="gap-1.5">
@@ -342,7 +356,7 @@ function ProposalPage() {
 
       <TenderDocuments aiTenderId={t.id} noticeDeadline={t.deadline} onInsert={insertIntoProposal} />
 
-      <ProposalDraft aiTenderId={t.id} onInsert={insertIntoProposal} />
+      <SupplierQuotesSection aiTenderId={t.id} />
 
       <ProposalEditor
         key={t.id}
@@ -359,8 +373,6 @@ function ProposalPage() {
           />
         }
       />
-
-      <ProposalReviewPanel aiTenderId={t.id} dirty={dirty} saveFirst={saveFirst} />
     </div>
   );
 }

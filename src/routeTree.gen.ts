@@ -17,6 +17,10 @@ import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AiTendersIndexRouteImport } from './routes/ai-tenders/index'
 import { Route as AiTendersAiTenderIdRouteImport } from './routes/ai-tenders/$aiTenderId'
+import { Route as SubmissionIndexRouteImport } from './routes/submission/index'
+import { Route as SubmissionAiTenderIdRouteImport } from './routes/submission/$aiTenderId'
+import { Route as SupplierQuotesIndexRouteImport } from './routes/supplier-quotes/index'
+import { Route as SupplierQuotesAiTenderIdRouteImport } from './routes/supplier-quotes/$aiTenderId'
 import { Route as TendersIndexRouteImport } from './routes/tenders/index'
 import { Route as TendersTenderIdRouteImport } from './routes/tenders/$tenderId'
 
@@ -60,6 +64,27 @@ const AiTendersAiTenderIdRoute = AiTendersAiTenderIdRouteImport.update({
   path: '/ai-tenders/$aiTenderId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SubmissionIndexRoute = SubmissionIndexRouteImport.update({
+  id: '/submission/',
+  path: '/submission/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SubmissionAiTenderIdRoute = SubmissionAiTenderIdRouteImport.update({
+  id: '/submission/$aiTenderId',
+  path: '/submission/$aiTenderId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupplierQuotesIndexRoute = SupplierQuotesIndexRouteImport.update({
+  id: '/supplier-quotes/',
+  path: '/supplier-quotes/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupplierQuotesAiTenderIdRoute =
+  SupplierQuotesAiTenderIdRouteImport.update({
+    id: '/supplier-quotes/$aiTenderId',
+    path: '/supplier-quotes/$aiTenderId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const TendersIndexRoute = TendersIndexRouteImport.update({
   id: '/tenders/',
   path: '/tenders/',
@@ -79,8 +104,12 @@ export interface FileRoutesByFullPath {
   '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
+  '/submission/$aiTenderId': typeof SubmissionAiTenderIdRoute
+  '/supplier-quotes/$aiTenderId': typeof SupplierQuotesAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
   '/ai-tenders/': typeof AiTendersIndexRoute
+  '/submission/': typeof SubmissionIndexRoute
+  '/supplier-quotes/': typeof SupplierQuotesIndexRoute
   '/tenders/': typeof TendersIndexRoute
 }
 export interface FileRoutesByTo {
@@ -91,8 +120,12 @@ export interface FileRoutesByTo {
   '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
+  '/submission/$aiTenderId': typeof SubmissionAiTenderIdRoute
+  '/supplier-quotes/$aiTenderId': typeof SupplierQuotesAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
   '/ai-tenders': typeof AiTendersIndexRoute
+  '/submission': typeof SubmissionIndexRoute
+  '/supplier-quotes': typeof SupplierQuotesIndexRoute
   '/tenders': typeof TendersIndexRoute
 }
 export interface FileRoutesById {
@@ -104,8 +137,12 @@ export interface FileRoutesById {
   '/partners': typeof PartnersRoute
   '/settings': typeof SettingsRoute
   '/ai-tenders/$aiTenderId': typeof AiTendersAiTenderIdRoute
+  '/submission/$aiTenderId': typeof SubmissionAiTenderIdRoute
+  '/supplier-quotes/$aiTenderId': typeof SupplierQuotesAiTenderIdRoute
   '/tenders/$tenderId': typeof TendersTenderIdRoute
   '/ai-tenders/': typeof AiTendersIndexRoute
+  '/submission/': typeof SubmissionIndexRoute
+  '/supplier-quotes/': typeof SupplierQuotesIndexRoute
   '/tenders/': typeof TendersIndexRoute
 }
 export interface FileRouteTypes {
@@ -118,8 +155,12 @@ export interface FileRouteTypes {
     | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
+    | '/submission/$aiTenderId'
+    | '/supplier-quotes/$aiTenderId'
     | '/tenders/$tenderId'
     | '/ai-tenders/'
+    | '/submission/'
+    | '/supplier-quotes/'
     | '/tenders/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -130,8 +171,12 @@ export interface FileRouteTypes {
     | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
+    | '/submission/$aiTenderId'
+    | '/supplier-quotes/$aiTenderId'
     | '/tenders/$tenderId'
     | '/ai-tenders'
+    | '/submission'
+    | '/supplier-quotes'
     | '/tenders'
   id:
     | '__root__'
@@ -142,8 +187,12 @@ export interface FileRouteTypes {
     | '/partners'
     | '/settings'
     | '/ai-tenders/$aiTenderId'
+    | '/submission/$aiTenderId'
+    | '/supplier-quotes/$aiTenderId'
     | '/tenders/$tenderId'
     | '/ai-tenders/'
+    | '/submission/'
+    | '/supplier-quotes/'
     | '/tenders/'
   fileRoutesById: FileRoutesById
 }
@@ -155,8 +204,12 @@ export interface RootRouteChildren {
   PartnersRoute: typeof PartnersRoute
   SettingsRoute: typeof SettingsRoute
   AiTendersAiTenderIdRoute: typeof AiTendersAiTenderIdRoute
+  SubmissionAiTenderIdRoute: typeof SubmissionAiTenderIdRoute
+  SupplierQuotesAiTenderIdRoute: typeof SupplierQuotesAiTenderIdRoute
   TendersTenderIdRoute: typeof TendersTenderIdRoute
   AiTendersIndexRoute: typeof AiTendersIndexRoute
+  SubmissionIndexRoute: typeof SubmissionIndexRoute
+  SupplierQuotesIndexRoute: typeof SupplierQuotesIndexRoute
   TendersIndexRoute: typeof TendersIndexRoute
 }
 
@@ -218,6 +271,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AiTendersAiTenderIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/submission/': {
+      id: '/submission/'
+      path: '/submission'
+      fullPath: '/submission/'
+      preLoaderRoute: typeof SubmissionIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/submission/$aiTenderId': {
+      id: '/submission/$aiTenderId'
+      path: '/submission/$aiTenderId'
+      fullPath: '/submission/$aiTenderId'
+      preLoaderRoute: typeof SubmissionAiTenderIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/supplier-quotes/': {
+      id: '/supplier-quotes/'
+      path: '/supplier-quotes'
+      fullPath: '/supplier-quotes/'
+      preLoaderRoute: typeof SupplierQuotesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/supplier-quotes/$aiTenderId': {
+      id: '/supplier-quotes/$aiTenderId'
+      path: '/supplier-quotes/$aiTenderId'
+      fullPath: '/supplier-quotes/$aiTenderId'
+      preLoaderRoute: typeof SupplierQuotesAiTenderIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tenders/': {
       id: '/tenders/'
       path: '/tenders'
@@ -243,8 +324,12 @@ const rootRouteChildren: RootRouteChildren = {
   PartnersRoute: PartnersRoute,
   SettingsRoute: SettingsRoute,
   AiTendersAiTenderIdRoute: AiTendersAiTenderIdRoute,
+  SubmissionAiTenderIdRoute: SubmissionAiTenderIdRoute,
+  SupplierQuotesAiTenderIdRoute: SupplierQuotesAiTenderIdRoute,
   TendersTenderIdRoute: TendersTenderIdRoute,
   AiTendersIndexRoute: AiTendersIndexRoute,
+  SubmissionIndexRoute: SubmissionIndexRoute,
+  SupplierQuotesIndexRoute: SupplierQuotesIndexRoute,
   TendersIndexRoute: TendersIndexRoute,
 }
 export const routeTree = rootRouteImport

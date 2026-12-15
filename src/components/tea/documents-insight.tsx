@@ -1,27 +1,25 @@
 /**
  * Proposal outline (built in the background from the Tender Brief, which this UI never shows
- * directly): the buyer's own structure, ready for Kowsalya to approve or edit.
+ * directly): the buyer's own structure, with what each section needs from the GREEN knowledge base.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, CheckCircle2, FilePlus2, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Brain, CheckCircle2, FilePlus2, Loader2, RefreshCw, Upload, Wand2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   analyseDocuments,
-  approveProposalOutline,
-  editProposalOutline,
+  draftOutlineSection,
   getDocumentsAnalysis,
   getProposalOutline,
   startProposalOutline,
   DOC_TYPE_LABEL,
   type DocType,
-  type TenderRequirement,
+  type OutlineNeed,
   type ProposalOutline,
 } from "@/services/ai-tenders";
+import { getKnowledgeBaseItemHtml, uploadKnowledgeBaseItem } from "@/services/knowledge-base";
 import { cn } from "@/lib/utils";
-
-type OutlineSection = ProposalOutline["sections"][number];
 
 export function DocumentsInsight({
   aiTenderId,
@@ -99,12 +97,7 @@ export function DocumentsInsight({
         </div>
       )}
 
-      <ProposalOutlineSection
-        aiTenderId={aiTenderId}
-        hasBrief={!!a}
-        reqs={a?.requirements}
-        onInsert={onInsert}
-      />
+      <ProposalOutlineSection aiTenderId={aiTenderId} hasBrief={!!a} onInsert={onInsert} />
     </div>
   );
 }
@@ -113,13 +106,11 @@ export function DocumentsInsight({
 function ProposalOutlineSection({
   aiTenderId,
   hasBrief,
-  reqs,
   onInsert,
 }: {
   aiTenderId: number;
   /** the Tender Brief (Step 1) is done; the outline needs it */
   hasBrief: boolean;
-  reqs: TenderRequirement[] | undefined;
   onInsert?: ((html: string) => void) | undefined;
 }) {
   const qc = useQueryClient();
@@ -133,30 +124,8 @@ function ProposalOutlineSection({
 
   const regenerate = useMutation({
     mutationFn: () => startProposalOutline(aiTenderId),
-    onSuccess: (res) => {
-      qc.setQueryData(key, res);
-      setEditing(false);
-    },
+    onSuccess: (res) => qc.setQueryData(key, res),
     onError: (e: Error) => toast.error("Could not start the outline", { description: e.message }),
-  });
-
-  const approve = useMutation({
-    mutationFn: () => approveProposalOutline(aiTenderId),
-    onSuccess: (res) => {
-      qc.setQueryData(key, res);
-      toast.success("Outline approved");
-    },
-    onError: (e: Error) => toast.error("Could not approve the outline", { description: e.message }),
-  });
-
-  const saveEdit = useMutation({
-    mutationFn: (sections: OutlineSection[]) => editProposalOutline(aiTenderId, sections),
-    onSuccess: (res) => {
-      qc.setQueryData(key, res);
-      setEditing(false);
-      toast.success("Outline updated – approve it again before drafting");
-    },
-    onError: (e: Error) => toast.error("Could not save the outline", { description: e.message }),
   });
 
   const status = data?.status;
@@ -172,14 +141,6 @@ function ProposalOutlineSection({
 
   const o = data?.outline;
   const outdated = data?.outdated;
-  const approved = !!data?.approved_at;
-
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<OutlineSection[]>([]);
-  const startEditing = () => {
-    setDraft((o?.sections ?? []).map((s) => ({ ...s })));
-    setEditing(true);
-  };
 
   if (!hasBrief && !o && !running) return null;
 
@@ -194,60 +155,23 @@ function ProposalOutlineSection({
               ` Last built ${new Date(data.generated_at.replace(" ", "T") + "Z").toLocaleString()}.`}
           </p>
         </div>
-        {!editing && (
-          <div className="flex flex-wrap gap-2">
-            {o &&
-              (approved ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-status-green">
-                  <CheckCircle2 className="size-3.5" /> Approved{data?.approved_by ? ` by ${data.approved_by}` : ""}
-                </span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 gap-1.5 text-xs"
-                  disabled={running || approve.isPending || outdated}
-                  title={outdated ? "Re-generate the outline first" : undefined}
-                  onClick={() => approve.mutate()}
-                >
-                  {approve.isPending ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="size-3.5" />
-                  )}
-                  Approve outline
-                </Button>
-              ))}
-            {o && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 gap-1.5 text-xs"
-                disabled={running}
-                onClick={startEditing}
-              >
-                <Pencil className="size-3.5" /> Edit
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant={o && !outdated ? "outline" : "default"}
-              className="gap-1.5"
-              disabled={!hasBrief || running}
-              title={hasBrief ? undefined : "Run 'Analyse documents' first"}
-              onClick={() => regenerate.mutate()}
-            >
-              {running ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : o ? (
-                <RefreshCw className="size-4" />
-              ) : (
-                <Brain className="size-4" />
-              )}
-              {running ? "Building outline (1–2 min)…" : o ? "Re-generate" : "Generate outline"}
-            </Button>
-          </div>
-        )}
+        <Button
+          size="sm"
+          variant={o && !outdated ? "outline" : "default"}
+          className="gap-1.5"
+          disabled={!hasBrief || running}
+          title={hasBrief ? undefined : "Run 'Analyse documents' first"}
+          onClick={() => regenerate.mutate()}
+        >
+          {running ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : o ? (
+            <RefreshCw className="size-4" />
+          ) : (
+            <Brain className="size-4" />
+          )}
+          {running ? "Building outline (1–2 min)…" : o ? "Re-generate" : "Generate outline"}
+        </Button>
       </div>
 
       {status === "failed" && data?.error && (
@@ -261,124 +185,8 @@ function ProposalOutlineSection({
         </p>
       )}
 
-      {editing ? (
-        <OutlineEditor
-          sections={draft}
-          onChange={setDraft}
-          onCancel={() => setEditing(false)}
-          onSave={() => saveEdit.mutate(draft)}
-          saving={saveEdit.isPending}
-        />
-      ) : (
-        o && <OutlineView o={o} reqs={reqs} onInsert={onInsert} />
-      )}
+      {o && <OutlineView o={o} aiTenderId={aiTenderId} onInsert={onInsert} />}
     </div>
-  );
-}
-
-/** Lets Kowsalya add, remove or tweak sections before approving the outline. */
-function OutlineEditor({
-  sections,
-  onChange,
-  onCancel,
-  onSave,
-  saving,
-}: {
-  sections: OutlineSection[];
-  onChange: (sections: OutlineSection[]) => void;
-  onCancel: () => void;
-  onSave: () => void;
-  saving: boolean;
-}) {
-  const update = (i: number, patch: Partial<OutlineSection>) =>
-    onChange(sections.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
-  const remove = (i: number) => onChange(sections.filter((_, idx) => idx !== i));
-  const add = () =>
-    onChange([
-      ...sections,
-      {
-        number: "",
-        heading: "New section",
-        level: 1,
-        from_buyer: false,
-        what_to_include: "",
-        page_limit: "",
-        source: "",
-        proposal_parts: [],
-      },
-    ]);
-
-  return (
-    <Section title="Edit outline">
-      <div className="space-y-2">
-        {sections.map((s, i) => (
-          <div key={i} className="space-y-1.5 rounded border p-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                className="w-14 rounded border px-1.5 py-1 text-xs"
-                value={s.number}
-                placeholder="#"
-                onChange={(e) => update(i, { number: e.target.value })}
-              />
-              <input
-                className="min-w-[10rem] flex-1 rounded border px-1.5 py-1 text-xs font-medium"
-                value={s.heading}
-                placeholder="Heading"
-                onChange={(e) => update(i, { heading: e.target.value })}
-              />
-              <select
-                className="rounded border px-1.5 py-1 text-xs"
-                value={s.level}
-                onChange={(e) => update(i, { level: Number(e.target.value) === 2 ? 2 : 1 })}
-              >
-                <option value={1}>H1</option>
-                <option value={2}>H2</option>
-              </select>
-              <input
-                className="w-24 rounded border px-1.5 py-1 text-xs"
-                value={s.page_limit}
-                placeholder="Page limit"
-                onChange={(e) => update(i, { page_limit: e.target.value })}
-              />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 shrink-0 text-muted-foreground hover:text-status-red"
-                aria-label="Remove section"
-                onClick={() => remove(i)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
-            <textarea
-              className="w-full rounded border px-1.5 py-1 text-xs"
-              rows={2}
-              placeholder="What to include in this section"
-              value={s.what_to_include}
-              onChange={(e) => update(i, { what_to_include: e.target.value })}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="mt-2 flex items-center justify-between">
-        <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={add}>
-          <Plus className="size-3.5" /> Add section
-        </Button>
-        <div className="flex gap-1.5">
-          <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={saving} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            disabled={saving || sections.length === 0}
-            onClick={onSave}
-          >
-            {saving && <Loader2 className="size-3.5 animate-spin" />} Save
-          </Button>
-        </div>
-      </div>
-    </Section>
   );
 }
 
@@ -417,85 +225,168 @@ export function DocTypeBadge({ type }: { type: DocType }) {
 
 // ---------- Step 2: proposal outline ----------
 
-const STRUCTURE_LABEL: Record<ProposalOutline["structure_source"], string> = {
-  buyer_specified: "Buyer's own structure",
-  partly_specified: "Buyer's headings + added sections",
-  not_specified: "No structure prescribed – follows the evaluation criteria",
-};
-
-function Src({ source }: { source: string }) {
-  if (!source) return null;
-  return <span className="block text-[11px] text-muted-foreground/80">Source: {source}</span>;
+function needLabel(n: OutlineNeed): string {
+  if (n.type === "CV") return `CV - ${n.role || "role not named"}`;
+  return n.code || n.type.replace(/_/g, " ").toLowerCase();
 }
 
-/** Requirement numbers (R1, R2…) answered in each section: each requirement goes to the first
- *  section whose kinds of content include its proposal part. */
-function requirementsBySection(o: ProposalOutline, reqs: TenderRequirement[] | undefined): string[][] {
-  const out = o.sections.map(() => [] as string[]);
-  (reqs ?? []).forEach((r, i) => {
-    const s = o.sections.findIndex((sec) => sec.proposal_parts.includes(r.proposal_part));
-    if (s >= 0) out[s]!.push(`R${i + 1}`);
+function NeedBadge({
+  n,
+  aiTenderId,
+  onInsert,
+}: {
+  n: OutlineNeed;
+  aiTenderId: number;
+  onInsert?: ((html: string) => void) | undefined;
+}) {
+  const qc = useQueryClient();
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadKnowledgeBaseItem({ type: n.type, role: n.role, code: n.code }, file),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ai-tenders", aiTenderId, "proposal-outline"] });
+      qc.invalidateQueries({ queryKey: ["knowledge-base"] });
+      toast.success(`Added to the GREEN knowledge base: ${needLabel(n)}`);
+    },
+    onError: (e: Error) => toast.error("Could not upload", { description: e.message }),
   });
-  return out;
+
+  const insert = useMutation({
+    mutationFn: () => getKnowledgeBaseItemHtml(n.matched_item_id as number),
+    onSuccess: (res) => onInsert?.(res.html),
+    onError: (e: Error) =>
+      toast.error("Can't add this to the proposal", {
+        description: e.message.includes("No file")
+          ? 'This item is part of the shared GREEN library text, not a separate file — use "Add standard annexes" to bring in the whole library.'
+          : e.message,
+      }),
+  });
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
+      title={n.found ? (n.matched_title ?? undefined) : "Not found in the GREEN knowledge base"}
+    >
+      {n.found ? <CheckCircle2 className="size-3" /> : <XCircle className="size-3" />}
+      {needLabel(n)}
+      {!n.found && (
+        <>
+          <input
+            ref={fileInput}
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) upload.mutate(file);
+            }}
+          />
+          <button
+            type="button"
+            className="rounded-full hover:bg-foreground/10 disabled:opacity-50"
+            title="Upload to close this gap in the GREEN knowledge base"
+            disabled={upload.isPending}
+            onClick={() => fileInput.current?.click()}
+          >
+            {upload.isPending ? <Loader2 className="size-3 animate-spin" /> : <Upload className="size-3" />}
+          </button>
+        </>
+      )}
+      {n.found && onInsert && n.matched_item_id != null && (
+        <button
+          type="button"
+          className="rounded-full hover:bg-foreground/10 disabled:opacity-50"
+          title="Add this to the proposal"
+          disabled={insert.isPending}
+          onClick={() => insert.mutate()}
+        >
+          {insert.isPending ? <Loader2 className="size-3 animate-spin" /> : <FilePlus2 className="size-3" />}
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Step 3: writes one section's body from the tender documents + its matched knowledge base items,
+ *  citing the item behind every fact, and inserts it into the proposal editor. */
+function DraftSectionButton({
+  s,
+  aiTenderId,
+  onInsert,
+}: {
+  s: ProposalOutline["sections"][number];
+  aiTenderId: number;
+  onInsert: (html: string) => void;
+}) {
+  const qc = useQueryClient();
+  const draft = useMutation({
+    mutationFn: () =>
+      draftOutlineSection(aiTenderId, {
+        section: s.section,
+        reason: s.reason,
+        tor_refs: s.tor_refs,
+        needs: s.needs.map((n) => ({ type: n.type, role: n.role, code: n.code })),
+      }),
+    onSuccess: (res) => {
+      onInsert(`<h2>${esc(s.section)}</h2>${res.html}`);
+      qc.invalidateQueries({ queryKey: ["ai-tenders", aiTenderId, "citations"] });
+      toast.success(`Drafted "${s.section}"`, {
+        description: res.citations.length ? `Cited: ${res.citations.map((c) => c.title).join(", ")}` : undefined,
+      });
+    },
+    onError: (e: Error) => toast.error(`Could not draft "${s.section}"`, { description: e.message }),
+  });
+
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-6 shrink-0 gap-1 text-[11px]"
+      disabled={draft.isPending}
+      onClick={() => draft.mutate()}
+    >
+      {draft.isPending ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+      {draft.isPending ? "Writing…" : "Draft"}
+    </Button>
+  );
 }
 
 function OutlineView({
   o,
-  reqs,
+  aiTenderId,
   onInsert,
 }: {
   o: ProposalOutline;
-  reqs: TenderRequirement[] | undefined;
+  aiTenderId: number;
   onInsert?: ((html: string) => void) | undefined;
 }) {
-  const bySection = requirementsBySection(o, reqs);
   return (
     <Section title="Step 2 · Proposal outline">
-      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <span
-            className={cn(
-              "inline-block rounded-full px-2 py-0.5 text-[11px] font-medium",
-              o.structure_source === "buyer_specified"
-                ? "bg-status-green-soft text-status-green"
-                : "bg-status-amber-soft text-status-amber",
-            )}
-          >
-            {STRUCTURE_LABEL[o.structure_source]}
-          </span>
-          <Src source={o.structure_source_ref} />
-        </div>
-        {onInsert && o.sections.length > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 text-xs"
-            onClick={() => onInsert(outlineToHtml(o, reqs))}
-          >
+      {onInsert && o.sections.length > 0 && (
+        <div className="mb-2 flex justify-end">
+          <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => onInsert(outlineToHtml(o))}>
             <FilePlus2 className="size-3.5" /> Use as proposal outline
           </Button>
-        )}
-      </div>
-      <ol className="space-y-1.5">
+        </div>
+      )}
+      <ol className="space-y-2">
         {o.sections.map((s, i) => (
-          <li key={i} className={cn(s.level === 2 && "ml-5")}>
-            <p className="font-medium">
-              {s.number && <span className="mr-1 text-muted-foreground">{s.number}</span>}
-              {s.heading}
-              {!s.from_buyer && (
-                <span className="ml-1.5 rounded bg-muted px-1 py-px text-[10px] font-normal text-muted-foreground">
-                  added
-                </span>
-              )}
-              {s.page_limit && (
-                <span className="ml-1.5 rounded bg-status-amber-soft px-1 py-px text-[10px] font-normal text-status-amber">
-                  {s.page_limit}
-                </span>
-              )}
-            </p>
-            {s.what_to_include && <p className="text-muted-foreground">{s.what_to_include}</p>}
-            {bySection[i]!.length > 0 && (
-              <p className="text-[11px] text-muted-foreground/80">Answers {bySection[i]!.join(", ")}</p>
+          <li key={i}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-medium">{s.section}</p>
+              {onInsert && <DraftSectionButton s={s} aiTenderId={aiTenderId} onInsert={onInsert} />}
+            </div>
+            {s.reason && <p className="text-muted-foreground">{s.reason}</p>}
+            {s.tor_refs.length > 0 && (
+              <p className="text-[11px] text-muted-foreground/80">ToR: {s.tor_refs.join(", ")}</p>
+            )}
+            {s.needs.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {s.needs.map((n, j) => (
+                  <NeedBadge key={j} n={n} aiTenderId={aiTenderId} onInsert={onInsert} />
+                ))}
+              </div>
             )}
           </li>
         ))}
@@ -504,21 +395,18 @@ function OutlineView({
   );
 }
 
-/** The proposal skeleton: the buyer's headings, with guidance and the requirements to answer. */
-export function outlineToHtml(o: ProposalOutline, reqs?: TenderRequirement[]): string {
-  const bySection = requirementsBySection(o, reqs);
+/** The proposal skeleton: the buyer's headings, with why each matters and what it needs. */
+export function outlineToHtml(o: ProposalOutline): string {
   return o.sections
-    .map((s, i) => {
-      const tag = s.level === 2 ? "h3" : "h2";
-      const heading = [s.number, s.heading].filter(Boolean).join(" ");
+    .map((s) => {
       const guide = [
-        s.what_to_include,
-        s.page_limit && `Limit: ${s.page_limit}.`,
-        bySection[i]!.length ? `Answers ${bySection[i]!.join(", ")}.` : "",
+        s.reason,
+        s.tor_refs.length ? `ToR: ${s.tor_refs.join(", ")}.` : "",
+        s.needs.length ? `Needs: ${s.needs.map(needLabel).join(", ")}.` : "",
       ]
         .filter(Boolean)
         .join(" ");
-      return `<${tag}>${esc(heading)}</${tag}>` + (guide ? `<p><em>[${esc(guide)}]</em></p>` : "") + "<p></p>";
+      return `<h2>${esc(s.section)}</h2>` + (guide ? `<p><em>[${esc(guide)}]</em></p>` : "") + "<p></p>";
     })
     .join("");
 }

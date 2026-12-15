@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/table";
 import { PageHeader } from "@/components/tea/app-shell";
 import { SearchSettingsSection } from "@/components/tea/search-settings-section";
+import { KnowledgeBaseSection } from "@/components/tea/knowledge-base-section";
 import { Pill } from "@/components/tea/badges";
 import { useRole } from "@/components/tea/role-context";
 import { useSettings, useTeaAction, useUsers } from "@/hooks/use-tea";
@@ -123,6 +124,8 @@ function SettingsPage() {
       )}
 
       <SearchSettingsSection />
+
+      <KnowledgeBaseSection />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">

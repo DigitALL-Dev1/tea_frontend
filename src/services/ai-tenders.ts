@@ -341,20 +341,31 @@ export interface TenderForm {
   notes: string;
 }
 
+/** What a kind of "need" asks for: a CV by role, a certificate/datasheet/other item by name, or
+ *  just "do we have one" for a project reference / financial statement / org chart. */
+export type NeedType = "CV" | "CERTIFICATE" | "PROJECT_REFERENCE" | "FINANCIAL_STATEMENT" | "DATASHEET" | "ORG_CHART" | "OTHER";
+
+export interface OutlineNeed {
+  type: NeedType;
+  /** the expert's role, for a CV */
+  role: string;
+  /** the item's plain-language name, for anything else */
+  code: string;
+  /** whether the GREEN knowledge base already has a matching item */
+  found: boolean;
+  matched_title: string | null;
+  matched_item_id: number | null;
+}
+
 /** Proposal outline in the buyer's own structure (separate pipeline, built from the Tender Brief). */
 export interface ProposalOutline {
-  structure_source: "buyer_specified" | "partly_specified" | "not_specified";
-  structure_source_ref: string;
   sections: {
-    number: string;
-    heading: string;
-    level: 1 | 2;
-    /** heading copied from the tender documents (false = added by the AI) */
-    from_buyer: boolean;
-    what_to_include: string;
-    page_limit: string;
-    source: string;
-    proposal_parts: ProposalPart[];
+    /** the buyer's own number + heading, e.g. "4. Key personnel" */
+    section: string;
+    /** why it matters, e.g. "Section III, 25 pts" */
+    reason: string;
+    tor_refs: string[];
+    needs: OutlineNeed[];
   }[];
 }
 
@@ -424,9 +435,6 @@ export interface ProposalOutlineState {
   /** background job: null (never run) | running | done | failed */
   status: "running" | "done" | "failed" | null;
   error: string | null;
-  /** Step 3: Kowsalya approved the outline (cleared whenever it's edited or regenerated) */
-  approved_at: string | null;
-  approved_by: string | null;
 }
 
 export function getProposalOutline(id: number): Promise<ProposalOutlineState> {
@@ -438,20 +446,62 @@ export function startProposalOutline(id: number): Promise<ProposalOutlineState> 
   return authFetch(`/${id}/documents/outline`, { method: "POST" });
 }
 
-/** Edit the outline's sections (e.g. add one it missed). Clears any earlier approval. */
-export function editProposalOutline(
+/** Step 3: drafts one outline section from the tender documents + its matched knowledge base
+ *  items, citing the item behind every fact (e.g. "📎 CV – J. Kila"). */
+export interface SectionDraft {
+  html: string;
+  citations: { item_id: number; title: string }[];
+}
+
+export function draftOutlineSection(
   id: number,
-  sections: ProposalOutline["sections"],
-): Promise<ProposalOutlineState> {
-  return request<ProposalOutlineState>(
-    { method: "PUT", body: JSON.stringify({ sections }) },
-    `/${id}/documents/outline`,
+  section: { section: string; reason: string; tor_refs: string[]; needs: { type: NeedType; role: string; code: string }[] },
+): Promise<SectionDraft> {
+  return request<SectionDraft>(
+    { method: "POST", body: JSON.stringify(section) },
+    `/${id}/documents/outline/sections/draft`,
   );
 }
 
-/** Step 3: Kowsalya approves the outline. Needed before Step 4 (fill forms + draft) can start. */
-export function approveProposalOutline(id: number): Promise<ProposalOutlineState> {
-  return authFetch(`/${id}/documents/outline/approve`, { method: "POST" });
+/** Every knowledge base item Step 3 has cited so far for this tender, to attach to the package. */
+export interface CitedKnowledgeBaseItem {
+  id: number;
+  type: string;
+  role: string | null;
+  code: string | null;
+  company: string | null;
+  title: string | null;
+  annex_ref: string | null;
+  summary: string | null;
+  has_file: boolean;
+}
+
+export function getCitedKnowledgeBaseItems(id: number): Promise<{ items: CitedKnowledgeBaseItem[] }> {
+  return request<{ items: CitedKnowledgeBaseItem[] }>(undefined, `/${id}/documents/outline/sections/citations`);
+}
+
+/** Downloads every cited item that has its own file (CVs, certificates…) as one zip, to attach
+ *  alongside the exported proposal. */
+export async function downloadCitedKnowledgeBaseItems(id: number, fileName: string): Promise<void> {
+  const auth = getStoredAuth();
+  if (!auth) throw new Error("Not authenticated");
+  const res = await fetch(`${API_BASE}/${id}/documents/outline/sections/citations/zip`, {
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  if (!res.ok) {
+    let detail = `Download failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(detail);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: `${fileName}.zip` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Answer a question from the documents only, with quotes. */
@@ -473,195 +523,6 @@ export const canAddToEditor = (name: string) => /\.(docx|pdf|csv|txt|xlsx|xlsm|x
 /** GREEN's standard annexes as editor HTML (already in every new proposal; this is for older ones). */
 export function getStandardAnnexes(): Promise<{ html: string }> {
   return request<{ html: string }>(undefined, "/standard-annexes");
-}
-
-// ---------- Step 5: the draft (sections from the library + the agency's forms filled in place) ----------
-
-export interface DraftSection {
-  number: string;
-  heading: string;
-  level: 1 | 2;
-  blocks: { kind: "paragraph" | "bullet"; text: string; sources: string[] }[];
-  /** what the team still has to provide (not in the library) */
-  to_provide: string[];
-}
-
-export interface FilledForm {
-  document_id: number;
-  name: string;
-  status: "filled" | "unsupported" | "failed";
-  message: string;
-  file_name?: string;
-  filled: number;
-  needs_input: { where: string; field: string; what: string }[];
-  price_blank: number;
-  signature_blank: number;
-}
-
-export interface ProposalDraftState {
-  draft: { sections: DraftSection[]; forms: FilledForm[] } | null;
-  drafted_at: string | null;
-  status: "running" | "done" | "failed" | null;
-  error: string | null;
-}
-
-export function getProposalDraft(id: number): Promise<ProposalDraftState> {
-  return request<ProposalDraftState>(undefined, `/${id}/proposal-draft`);
-}
-
-/** Starts drafting in the background (a few minutes); poll getProposalDraft until it isn't "running". */
-export function startProposalDraft(id: number): Promise<ProposalDraftState> {
-  return authFetch(`/${id}/proposal-draft`, { method: "POST" });
-}
-
-/** Download the agency's form with our answers written in. */
-export async function downloadFilledForm(id: number, form: FilledForm): Promise<void> {
-  const auth = getStoredAuth();
-  if (!auth) throw new Error("Not authenticated");
-  const res = await fetch(`${API_BASE}/${id}/proposal-draft/forms/${form.document_id}/file`, {
-    headers: { Authorization: `Bearer ${auth.token}` },
-  });
-  if (!res.ok) throw new Error("Download failed");
-  const url = URL.createObjectURL(await res.blob());
-  const a = Object.assign(document.createElement("a"), { href: url, download: form.file_name ?? form.name });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// ---------- Step 6: check the saved proposal · Step 7: review ----------
-
-export interface CoverageItem {
-  id: string;
-  requirement: string;
-  obligation: "mandatory" | "optional";
-  status: "answered" | "partly" | "missing";
-  where: string;
-  note: string;
-}
-
-export interface UnsupportedClaim {
-  quote: string;
-  section: string;
-  problem: "not_in_library" | "contradicts_library" | "overstated";
-  explanation: string;
-  fix: string;
-}
-
-export interface CompanyDocument {
-  document: string;
-  in_library: boolean;
-  library_ref: string;
-  issue_date: string;
-  expiry_date: string;
-  period_covered: string;
-  tender_requirement: string;
-  note: string;
-  status: "missing" | "expired" | "expires_before_deadline" | "too_old_for_tender" | "valid" | "no_expiry_shown";
-}
-
-export interface SignatureItem {
-  key: string;
-  document: string;
-  where: string;
-  what: string;
-  kind: "signature" | "stamp" | "initials" | "witness";
-  source: string;
-}
-
-export interface ProposalCheckState {
-  check: {
-    coverage: CoverageItem[];
-    unsupported_claims: UnsupportedClaim[];
-    company_documents: CompanyDocument[];
-    signature_checklist: SignatureItem[];
-    deadline: string | null;
-  } | null;
-  checked_at: string | null;
-  /** the proposal was saved again after this check */
-  outdated: boolean;
-  status: "running" | "done" | "failed" | null;
-  error: string | null;
-  signature_done: string[];
-}
-
-export function getProposalCheck(id: number): Promise<ProposalCheckState> {
-  return request<ProposalCheckState>(undefined, `/${id}/proposal-check`);
-}
-
-/** Checks the SAVED proposal in the background (1–3 min); poll getProposalCheck. */
-export function startProposalCheck(id: number): Promise<ProposalCheckState> {
-  return authFetch(`/${id}/proposal-check`, { method: "POST" });
-}
-
-export function tickSignature(id: number, key: string, done: boolean): Promise<ProposalCheckState> {
-  return request<ProposalCheckState>({
-    method: "PUT",
-    body: JSON.stringify({ key, done }),
-  }, `/${id}/proposal-check/signatures`);
-}
-
-export interface ProposalReview {
-  /** null = the preparer is still reviewing in the editor */
-  status: "technical_review" | "returned" | "approved" | null;
-  submitted_at: string | null;
-  submitted_note: string | null;
-  reviewer: string | null;
-  reviewed_at: string | null;
-  review_note: string | null;
-}
-
-export function getProposalReview(id: number): Promise<ProposalReview> {
-  return request<ProposalReview>(undefined, `/${id}/review`);
-}
-
-export function submitForTechnicalReview(id: number, note: string): Promise<ProposalReview> {
-  return request<ProposalReview>({ method: "POST", body: JSON.stringify({ note }) }, `/${id}/review/submit`);
-}
-
-export function withdrawFromReview(id: number): Promise<ProposalReview> {
-  return request<ProposalReview>({ method: "POST" }, `/${id}/review/withdraw`);
-}
-
-export interface CheckSummary {
-  outdated: boolean;
-  requirements: number;
-  missing_mandatory: number;
-  partly: number;
-  unsupported_claims: number;
-  document_problems: number;
-}
-
-export interface TechnicalReviewItem {
-  id: number;
-  title: string | null;
-  agency: string | null;
-  reference: string | null;
-  deadline: string | null;
-  prepared_by: string;
-  submitted_at: string;
-  submitted_note: string | null;
-  check: CheckSummary | null;
-}
-
-export interface TechnicalReviewDetail extends Omit<TechnicalReviewItem, "check" | "submitted_at" | "submitted_note"> {
-  proposal_html: string;
-  check: ProposalCheckState;
-  review: ProposalReview;
-}
-
-export function getTechnicalReviews(): Promise<TechnicalReviewItem[]> {
-  return request<TechnicalReviewItem[]>(undefined, "/reviews/technical");
-}
-
-export function getTechnicalReview(id: number): Promise<TechnicalReviewDetail> {
-  return request<TechnicalReviewDetail>(undefined, `/reviews/technical/${id}`);
-}
-
-export function decideTechnicalReview(id: number, decision: "approve" | "return", note: string): Promise<ProposalReview> {
-  return request<ProposalReview>({
-    method: "POST",
-    body: JSON.stringify({ decision, note }),
-  }, `/reviews/technical/${id}`);
 }
 
 // ---------- Download the proposal as PDF ----------
